@@ -40,8 +40,10 @@ Error: container create failed (no logs from conmon): conmon bytes "": readObjec
 
 ### Why does this happen?
 
-Glaipnir runs with `--userns keep-id` so that files created in the workspace
-continue to belong to your host user. As a consequence, **the container root
+Glaipnir runs with `--userns keep-id:uid=1000,gid=1000` so that files created
+in the workspace continue to belong to your host user, which appears as the
+image user `aiuser` (1000:1000) inside the container, whatever your host UID
+is. As a consequence, **the container root
 user is mapped to one of your subordinate IDs** (defined in `/etc/subuid`,
 typically starting at `100000`), and this subordinate ID must traverse host
 directories to open container storage.

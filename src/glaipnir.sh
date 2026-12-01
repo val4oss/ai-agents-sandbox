@@ -1919,7 +1919,7 @@ native $(_host_arch) image..."
         --tmpfs "/tmp:rw,nosuid,nodev,noexec,size=1g" \
         --cap-drop ALL \
         --security-opt no-new-privileges \
-        --userns keep-id \
+        --userns "keep-id:uid=${AI_USER_UID},gid=${AI_USER_GID}" \
         --hostname ai-sandbox \
         --pids-limit 1024 \
         --env "AI_USER=${AI_USER_NAME}" \

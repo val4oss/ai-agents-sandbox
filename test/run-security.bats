@@ -42,10 +42,10 @@ setup() {
     refute_run_arg --group-add
 }
 
-@test "run maps the user with keep-id" {
+@test "run maps the host user onto the image user with keep-id" {
     glaipnir_run_no_microvm claude
     assert_success
-    assert_run_opt --userns keep-id
+    assert_run_opt --userns keep-id:uid=1000,gid=1000
 }
 
 @test "run limits the number of processes" {
