@@ -27,7 +27,9 @@ SUCCESS=0
 FAILURE=1
 
 PRJ_ID="${PRJ_ID:-glaipnir}"
-VERSION="${VERSION:-1.3.0}"
+GIT_VERSION="$(git describe --tags 2> /dev/null)"
+GIT_VERSION="${GIT_VERSION:-1.3.0}"
+VERSION="${VERSION:-${GIT_VERSION}}"
 
 ROOT_D="$(cd "$(dirname "$0")" && pwd)"
 SRC_D="${ROOT_D}/src"
