@@ -15,9 +15,13 @@ coding agents in an isolated sandbox with **Glaipnir**.
 - [6. Inspect what has been built and is running](#6-inspect-what-has-been-built-and-is-running)
 - [7. Clean up containers, images, and cache](#7-clean-up-containers-images-and-cache)
 - [8. Safely Running Host Commands from the Sandbox](#8-safely-running-host-commands-from-the-sandbox)
+- [9. Configuration Image and Container](#9-configuration-image-and-container)
+  - [Build Hooks](#build-hooks)
+  - [Run Hooks](#run-hooks)
 - [Additional Operations](#additional-operations)
   - [Reusing and Resetting Host Agent Authentication](#reusing-and-resetting-host-agent-authentication)
   - [Google Cloud Vertex AI Authentication](#google-cloud-vertex-ai-authentication)
+  - [AWS Bedrock Authentication](#aws-bedrock-authentication)
   - [Backup and Restore Agent Data](#backup-and-restore-agent-data)
 
 ---
@@ -382,6 +386,191 @@ Glaipnir uses several protective barriers:
 
 ---
 
+## 9. Configuration Image and Container
+
+Glaipnir provides **hooks** to customize both the container image build process
+and the container runtime environment. Hooks are custom shell scripts that run
+at specific points in the sandbox lifecycle.
+
+Hooks can be provided as either a **single script** or a **directory of scripts**:
+
+* **Single script:** Pass the path directly (e.g. `--build-hook ./my-hook.sh`).
+* **Directory of scripts:** Pass the folder path (e.g.
+  `--build-hook ./build-hooks.d/`). Glaipnir automatically processes all scripts
+  matching the pattern `[0-9][0-9]-*.sh` (such as `10-repo.sh`, `20-pkgs.sh`)
+  in numerical order. Any files not matching this format are ignored.
+
+> **Script Validation & Quality:** If `shellcheck` is installed on your host,
+> Glaipnir validates every hook script before execution using
+> `shellcheck -S warning`. If any hook contains syntax errors or warnings, the
+> command aborts immediately. Ensure scripts start with a valid shebang (e.g.
+> `#!/bin/sh`) and exit with status `0` upon success.
+
+### Summary: Build Hooks vs. Run Hooks
+
+| Feature | Build Hooks (`--build-hook`) | Run Hooks (`--run-hook`) |
+| :--- | :--- | :--- |
+| **Command** | `glaipnir build` | `glaipnir run` |
+| **Executed As** | `root` inside build context | `aiuser` (unprivileged UID 1000) |
+| **Execution Phase** | During image build (one-time) | On every container startup |
+| **Persistence** | Baked permanently into the image | Mounted dynamically at runtime |
+| **Image Rebuild?** | Required to apply changes | Not required (updates take effect immediately) |
+| **Common Use Cases** | System packages, repos, certificates, build tools | Agent configs, user dotfiles, shell aliases, tokens |
+
+---
+
+### Build Hooks
+
+Build hooks allow you to customize the container image during `glaipnir build`.
+Because they run as **`root`** inside the container build context, they are
+designed for system-level modifications that cannot be achieved via standard
+package lists alone.
+
+#### Typical Use Cases
+
+* Adding custom package repositories (such as openSUSE Build Service repos).
+* Installing specialized or proprietary compilers, libraries, and dev tools.
+* Installing custom SSL/TLS certificates or enterprise root CA bundles.
+* Modifying system-wide configuration files in `/etc`.
+
+#### How to Use
+
+Pass `--build-hook` when building your agent image:
+
+```bash
+# Using a single script:
+glaipnir build claude --build-hook ./scripts/setup-custom-repo.sh
+
+# Using a directory of numbered scripts:
+glaipnir build claude --build-hook ./hooks/build.d/
+```
+
+#### Directory Layout Example
+
+When pointing `--build-hook` to a directory, name your scripts with a two-digit
+numeric prefix:
+
+```text
+build.d/
+├── 10-add-obs-repo.sh       # Executed first (as root)
+├── 20-install-packages.sh   # Executed second (as root)
+└── README.md                # Ignored (does not match [0-9][0-9]-*.sh)
+```
+
+#### Example Build Hook Script
+
+The following hook adds a custom repository and installs an extra package
+during the image build:
+
+```sh
+#!/bin/sh
+# 10-add-obs-repo.sh — install tools from a custom OBS repository
+set -e
+
+echo "Adding custom OBS repository..."
+zypper --non-interactive addrepo \
+    https://download.opensuse.org/repositories/home:/val4oss/openSUSE_Tumbleweed/ \
+    home:val4oss
+zypper --non-interactive --gpg-auto-import-keys refresh home:val4oss
+zypper --non-interactive install --no-recommends customize-ps1
+
+# Clean zypper cache to keep the container image lean
+zypper clean --all
+rm -rf /var/cache/zypp/*
+```
+
+---
+
+### Run Hooks
+
+Run hooks execute inside the sandbox every time you start a session with
+`glaipnir run`. They are executed by the container entrypoint before the agent
+launches.
+
+Key characteristics of run hooks:
+* **Run as unprivileged `aiuser`:** They run under the regular sandbox user
+  account (UID 1000), not as root.
+* **Dynamic runtime mounts:** Run hooks are copied to your cache directory and
+  mounted into `/usr/local/bin/ai-agents-sandbox-run-hooks/` at container launch.
+  They are **not baked into the container image**, meaning you do not need to
+  rebuild the image when you make changes.
+* **Per-session setup:** They run on every container start, making them ideal
+  for seeding configuration files, setting environment variables, or creating
+  symlinks.
+
+#### Typical Use Cases
+
+* Provisioning agent configuration files (e.g. `~/.claude/settings.json`,
+  `~/.gemini/config.json`) dynamically.
+* Adding custom shell configuration or aliases to `~/.bashrc`.
+* Preparing project-specific environment settings or auth helpers.
+* Downloading or updating agent skills and plugins at launch.
+
+#### How to Use
+
+Pass `--run-hook` when launching your agent:
+
+```bash
+# Using a single script:
+glaipnir run claude --run-hook ./scripts/init-claude-settings.sh
+
+# Using a directory of numbered scripts:
+glaipnir run claude --run-hook ./hooks/run.d/
+```
+
+#### Directory Layout Example
+
+```text
+run.d/
+├── 10-setup-claude-settings.sh   # Executed first (as aiuser)
+├── 20-setup-bashrc.sh            # Executed second (as aiuser)
+└── notes.txt                     # Ignored (does not match [0-9][0-9]-*.sh)
+```
+
+#### Example Run Hook Scripts
+
+**1. Provisioning agent settings (`10-setup-claude-settings.sh`):**
+
+```sh
+#!/bin/sh
+# 10-setup-claude-settings.sh — configure Claude Code at runtime
+set -e
+
+CLAUDE_DIR="${HOME}/.claude"
+mkdir -p "${CLAUDE_DIR}"
+
+if [ ! -f "${CLAUDE_DIR}/settings.json" ]; then
+    cat <<'EOF' > "${CLAUDE_DIR}/settings.json"
+{
+  "permissions": {
+    "defaultMode": "default"
+  },
+  "env": {
+    "CLAUDE_CODE_USE_VERTEX": "1",
+    "CLOUD_ML_REGION": "global"
+  },
+  "model": "sonnet"
+}
+EOF
+fi
+```
+
+**2. Customizing user environment (`20-setup-bashrc.sh`):**
+
+```sh
+#!/bin/sh
+# 20-setup-bashrc.sh — add session shell aliases
+set -e
+
+cat <<'EOF' >> "${HOME}/.bashrc"
+alias ll='ls -la --color=auto'
+alias gs='git status'
+EOF
+```
+
+
+---
+
 ## Additional Operations
 
 ### Reusing and Resetting Host Agent Authentication
@@ -483,6 +672,21 @@ once on your host machine and mount your credentials read-only into the sandbox:
 5. **Bypass a configured AWS setup:**
    `glaipnir run claude --no-aws` forces `USE_AWS=0` for this run,
    whatever the configuration files say.
+
+* Notes:
+  * `bedrock` or other authentication tool are not forwarded in the securised
+    environment, if an authentication automous process is set it will not work.
+    For example in `claude/settings.json`, do not use:
+
+    ```json
+    "awsAuthRefresh": "bedrock login --profile bedrock-sso",
+    ```
+
+    Instead run the login sso in your host. The token will be refreshed
+
+    ```bash
+    bedrock login
+    ```
 
 ### Backup and Restore Agent Data
 
