@@ -281,6 +281,43 @@ EOF
     [ ! -e "$XDG_CACHE_HOME/glaipnir/run/$CTN" ]
 }
 
+@test "concurrent microvm container isolates proxy and keeps existing allowlist" {
+    stub_fake_socat
+    stub_container "$CTN" running krun
+    mkdir -p "$XDG_CACHE_HOME/glaipnir/run/$CTN/bin"
+    printf "git status\n" \
+        > "$XDG_CACHE_HOME/glaipnir/run/$CTN/allowed_commands.list"
+
+    export PODMAN_STUB_RUN_HOOK='cp -r "$XDG_CACHE_HOME/glaipnir/run" \
+        "$BATS_TEST_TMPDIR/saved_run"'
+    glaipnir_run_no_microvm claude --cmd "dummytool run"
+    assert_success
+    assert_output --partial "Creating a new one with suffix ${CTN}-1"
+
+    # Container 1 run directory and allowlist are preserved and untouched
+    [ -d "$BATS_TEST_TMPDIR/saved_run/$CTN" ]
+    [ -f "$BATS_TEST_TMPDIR/saved_run/$CTN/allowed_commands.list" ]
+    grep -Fxq "git status" \
+        "$BATS_TEST_TMPDIR/saved_run/$CTN/allowed_commands.list"
+    run grep -Fxq "dummytool run" \
+        "$BATS_TEST_TMPDIR/saved_run/$CTN/allowed_commands.list"
+    assert_failure
+
+    # Container 2 run directory was created with the suffixed name
+    [ -d "$BATS_TEST_TMPDIR/saved_run/${CTN}-1" ]
+    [ -f "$BATS_TEST_TMPDIR/saved_run/${CTN}-1/allowed_commands.list" ]
+    grep -Fxq "dummytool run" \
+        "$BATS_TEST_TMPDIR/saved_run/${CTN}-1/allowed_commands.list"
+
+    # Container 2 mounts point to the suffixed directory
+    assert_run_opt --volume \
+        "$XDG_CACHE_HOME/glaipnir/run/${CTN}-1/bin/dummytool:/usr/local/bin/dummytool:ro,z"
+
+    # After Container 2 exits, Container 1 run directory still exists
+    [ -d "$XDG_CACHE_HOME/glaipnir/run/$CTN" ]
+    [ ! -e "$XDG_CACHE_HOME/glaipnir/run/${CTN}-1" ]
+}
+
 # =============================================================================
 # Access control and security of proxy-wrapper.sh
 # =============================================================================

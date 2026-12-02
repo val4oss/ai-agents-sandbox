@@ -7,8 +7,10 @@
 * Added
 * Changed
 * Fixed
+  * proxy: isolate proxy run directory and allowlist for concurrent microVM
+    containers.
 
-## [1.3.0] - 2026-MM-DD
+## [1.3.0] - 2026-11-12
 
 * Added
   * `pi` agent support (`pi`, `pi-bold`).

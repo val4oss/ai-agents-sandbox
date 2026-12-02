@@ -1430,19 +1430,18 @@ _start_proxy_listener() {
         fi
 
         PROXY_RUN_D="${CACHE_D}/run/${CTN_NAME}"
+        [ -d "${PROXY_RUN_D}" ] && rm -rf "${PROXY_RUN_D}"
         mkdir -p "${PROXY_RUN_D}/bin"
         chmod 700 "${PROXY_RUN_D}"
         chmod 755 "${PROXY_RUN_D}/bin"
 
         _allow_list_f="${PROXY_RUN_D}/allowed_commands.list"
-        if [ ! -f "${_allow_list_f}" ]; then
-            touch "${_allow_list_f}"
-            {
-                printf "git rev-parse\n"
-                printf "git describe\n"
-            } > "${_allow_list_f}"
-        fi
+        touch "${_allow_list_f}"
         chmod 600 "${_allow_list_f}"
+        {
+            printf "git rev-parse\n"
+            printf "git describe\n"
+        } > "${_allow_list_f}"
 
         for _cmd in ${PROXY_CMDS}; do
             _cmd="$(printf "%s" "${_cmd}" | tr "+" " ")"
@@ -1728,6 +1727,79 @@ new container."
         return "$FAILURE"
     fi
 
+    _ctn_state=""
+    if _podman_ctn_exists "$CTN_NAME"; then
+        _ctn_state=$(podman inspect "$CTN_NAME" --format '{{.State.Status}}')
+    fi
+    if [ "${RESET_AGENT_CONF}" -eq 1 ]; then
+        if [ "$_ctn_state" = "running" ]; then
+            print_warning "Container '$CTN_NAME' runs, glaipnir cannot reset"
+            print_warning "    -> its agents configuration. Exit it, then"
+            print_warning "    -> try again."
+        else
+            _reset_agent_mounts || return "$FAILURE"
+        fi
+    fi
+
+    # Resume a stopped container or attach to a running one
+    if [ -n "$_ctn_state" ]; then
+        case "$_ctn_state" in
+            running|stopping) {
+                _runtime=$(
+                    podman inspect "$CTN_NAME" --format '{{.OCIRuntime}}'
+                )
+                if [ -n "$_runtime" ] && [ "$_runtime" = "krun" ]; then
+                    _base_name="$CTN_NAME"
+                    _nbr="$(podman ps -a --format '{{.Names}}' |\
+                            grep -c "^${_base_name}")"
+                    CTN_NAME="${_base_name}-${_nbr}"
+                    while _podman_ctn_exists "$CTN_NAME"; do
+                        _nbr=$(( _nbr + 1 ))
+                        CTN_NAME="${_base_name}-${_nbr}"
+                    done
+                    print_info "A container already exists in '$_ctn_state' \
+state with '$_runtime'."
+                    print_info "Creating a new one with suffix $CTN_NAME."
+                elif [ "$_ctn_state" = "running" ]; then
+                    print_info "Attaching to running container..."
+                    if ! ${_podman_cmd} exec -it "$CTN_NAME" bash; then
+                        _r_rc="$FAILURE"
+                    fi
+                    [ "$(uname -s)" = "Darwin" ] \
+                        && [ "${VPN_PROTECTION}" = "1" ] \
+                        && _macos_run_teardown
+                    return "$_r_rc"
+                else
+                    print_error \
+                        "Container '$CTN_NAME' is in state '${_ctn_state}'"
+                    print_error "    -> Cannot attach or resume."
+                    print_error "    -> Please use 'clean' before 'run'."
+                    return "$FAILURE"
+                fi
+            };;
+            initialized|created|configured|exited) {
+                print_info "Starting container from '${_ctn_state}'..."
+                if ! ${_podman_cmd} start -ai "$CTN_NAME"; then
+                    _r_rc="$FAILURE"
+                fi
+                [ "$(uname -s)" = "Darwin" ] \
+                    && [ "${VPN_PROTECTION}" = 1 ] \
+                    && _macos_run_teardown
+                return "$_r_rc"
+            };;
+            *)       {
+                print_error \
+                    "Container '$CTN_NAME' is in state '${_ctn_state}'"
+                print_error "    -> Cannot attach or resume."
+                print_error "    -> Please use 'clean' before 'run'."
+                return "$FAILURE"
+            };;
+        esac
+    fi
+
+    _agent_mounts="$(_bind_agent_mounts)" || return "$FAILURE"
+    _ro_mounts="$(_bind_ro_mounts)" || return "$FAILURE"
+
     if [ -n "${PROXY_CMDS}" ]; then
         print_debug "Starting proxy listener for commands: ${PROXY_CMDS}"
         _start_proxy_listener || return "$FAILURE"
@@ -1775,79 +1847,6 @@ new container."
     for _dns in $DNS_LIST; do
         _dns_args="$_dns_args --dns $(_safe_arg "$_dns")"
     done
-
-    _ctn_state=""
-    if _podman_ctn_exists "$CTN_NAME"; then
-        _ctn_state=$(podman inspect "$CTN_NAME" --format '{{.State.Status}}')
-    fi
-    if [ "${RESET_AGENT_CONF}" -eq 1 ]; then
-        if [ "$_ctn_state" = "running" ]; then
-            print_warning "Container '$CTN_NAME' runs, glaipnir cannot reset"
-            print_warning "    -> its agents configuration. Exit it, then"
-            print_warning "    -> try again."
-        else
-            _reset_agent_mounts || return "$FAILURE"
-        fi
-    fi
-    _agent_mounts="$(_bind_agent_mounts)" || return "$FAILURE"
-    _ro_mounts="$(_bind_ro_mounts)" || return "$FAILURE"
-
-    # Resume a stopped container
-    if [ -n "$_ctn_state" ]; then
-        case "$_ctn_state" in
-            running|stopping) {
-                _runtime=$(
-                    podman inspect "$CTN_NAME" --format '{{.OCIRuntime}}'
-                )
-                if [ -n "$_runtime" ] && [ "$_runtime" = "krun" ]; then
-                    _base_name="$CTN_NAME"
-                    _nbr="$(podman ps -a --format '{{.Names}}' |\
-                            grep -c "^${_base_name}")"
-                    CTN_NAME="${_base_name}-${_nbr}"
-                    while _podman_ctn_exists "$CTN_NAME"; do
-                        _nbr=$(( _nbr + 1 ))
-                        CTN_NAME="${_base_name}-${_nbr}"
-                    done
-                    if [ -n "$PROXY_RUN_D" ] && [ -d "$PROXY_RUN_D" ]; then
-                        mv "$PROXY_RUN_D" "${CACHE_D}/run/${CTN_NAME}"
-                        PROXY_RUN_D="${CACHE_D}/run/${CTN_NAME}"
-                    fi
-                    print_info "A container already exists in '$_ctn_state' state with '$_runtime'."
-                    print_info "Creating a new one with suffix $CTN_NAME."
-                elif [ "$_ctn_state" = "running" ]; then
-                    print_info "Attaching to running container..."
-                    if ! ${_podman_cmd} exec -it "$CTN_NAME" bash; then
-                        _r_rc="$FAILURE"
-                    fi
-                    [ "$(uname -s)" = "Darwin" ] \
-                        && [ "${VPN_PROTECTION}" = "1" ] \
-                        && _macos_run_teardown
-                    return "$_r_rc"
-                else
-                    print_error "Container '$CTN_NAME' is in state '${_ctn_state}'"
-                    print_error "    -> Cannot attach or resume."
-                    print_error "    -> Please use 'clean' before 'run'."
-                    return "$FAILURE"
-                fi
-            };;
-            initialized|created|configured|exited) {
-                print_info "Starting container from '${_ctn_state}'..."
-                if ! ${_podman_cmd} start -ai "$CTN_NAME"; then
-                    _r_rc="$FAILURE"
-                fi
-                [ "$(uname -s)" = "Darwin" ] \
-                    && [ "${VPN_PROTECTION}" = 1 ] \
-                    && _macos_run_teardown
-                return "$_r_rc"
-            };;
-            *)       {
-                print_error "Container '$CTN_NAME' is in state '${_ctn_state}'"
-                print_error "    -> Cannot attach or resume."
-                print_error "    -> Please use 'clean' before 'run'."
-                return "$FAILURE"
-            };;
-        esac
-    fi
 
     _verify_workspace_d || return "$FAILURE"
 
