@@ -1615,7 +1615,7 @@ build() {
     _build_d="${CACHE_D}/build"
     [ -d "${_build_d}" ] && rm -rf "${_build_d}"
     mkdir -p "${_build_d}"
-    cp -r "${IMG_D}/." "${_build_d}/"
+    cp -R "${IMG_D}/." "${_build_d}/"
 
     # Copy user hooks into the build context
     [ -n "$_build_hook" ] && {
