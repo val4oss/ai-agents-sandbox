@@ -371,6 +371,39 @@ _bad_hook() {
     refute_run_called
 }
 
+@test "run copies a hook configured via RUN_HOOK in config" {
+    _good_hook "$BATS_TEST_TMPDIR/conf-hook.sh"
+    mkdir -p "$XDG_CONFIG_HOME/glaipnir"
+    printf 'RUN_HOOK=%s\n' "$BATS_TEST_TMPDIR/conf-hook.sh" \
+        > "$XDG_CONFIG_HOME/glaipnir/glaipnir.conf"
+    glaipnir_run_no_microvm claude
+    assert_success
+    [ -f "$CACHE/run-hooks/conf-hook.sh" ]
+}
+
+@test "run CLI --run-hook overrides RUN_HOOK in config" {
+    _good_hook "$BATS_TEST_TMPDIR/conf-hook.sh"
+    _good_hook "$BATS_TEST_TMPDIR/cli-hook.sh"
+    mkdir -p "$XDG_CONFIG_HOME/glaipnir"
+    printf 'RUN_HOOK=%s\n' "$BATS_TEST_TMPDIR/conf-hook.sh" \
+        > "$XDG_CONFIG_HOME/glaipnir/glaipnir.conf"
+    glaipnir_run_no_microvm claude --run-hook "$BATS_TEST_TMPDIR/cli-hook.sh"
+    assert_success
+    [ -f "$CACHE/run-hooks/cli-hook.sh" ]
+    [ ! -e "$CACHE/run-hooks/conf-hook.sh" ]
+}
+
+@test "run resolves relative RUN_HOOK relative to config directory" {
+    mkdir -p "$BATS_TEST_TMPDIR/project/hooks"
+    _good_hook "$BATS_TEST_TMPDIR/project/hooks/proj-run.sh"
+    cat > "$BATS_TEST_TMPDIR/project/glaipnir.conf" << EOF
+RUN_HOOK=./hooks/proj-run.sh
+EOF
+    glaipnir_run_no_microvm --conf "$BATS_TEST_TMPDIR/project/glaipnir.conf" claude
+    assert_success
+    [ -f "$CACHE/run-hooks/proj-run.sh" ]
+}
+
 # ============
 # Workspace
 # ------------

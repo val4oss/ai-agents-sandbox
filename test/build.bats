@@ -290,3 +290,32 @@ LIST
     assert_failure 1
     run ! grep -q "^image rm" "$PODMAN_STUB_LOG"
 }
+
+@test "build copies a hook configured via BUILD_HOOK in config" {
+    _good_hook "$BATS_TEST_TMPDIR/conf-hook.sh"
+    _write_conf "BUILD_HOOK=$BATS_TEST_TMPDIR/conf-hook.sh"
+    glaipnir_build claude
+    assert_success
+    grep -qx "./hooks/build/conf-hook.sh" "$PODMAN_STUB_BUILD_CTX"
+}
+
+@test "build CLI --build-hook overrides BUILD_HOOK in config" {
+    _good_hook "$BATS_TEST_TMPDIR/conf-hook.sh"
+    _good_hook "$BATS_TEST_TMPDIR/cli-hook.sh"
+    _write_conf "BUILD_HOOK=$BATS_TEST_TMPDIR/conf-hook.sh"
+    glaipnir_build claude --build-hook "$BATS_TEST_TMPDIR/cli-hook.sh"
+    assert_success
+    grep -qx "./hooks/build/cli-hook.sh" "$PODMAN_STUB_BUILD_CTX"
+    run ! grep -q "conf-hook.sh" "$PODMAN_STUB_BUILD_CTX"
+}
+
+@test "build resolves relative BUILD_HOOK relative to config directory" {
+    mkdir -p "$BATS_TEST_TMPDIR/project/hooks"
+    _good_hook "$BATS_TEST_TMPDIR/project/hooks/proj-hook.sh"
+    cat > "$BATS_TEST_TMPDIR/project/glaipnir.conf" << EOF
+BUILD_HOOK=./hooks/proj-hook.sh
+EOF
+    glaipnir_build --conf "$BATS_TEST_TMPDIR/project/glaipnir.conf" claude
+    assert_success
+    grep -qx "./hooks/build/proj-hook.sh" "$PODMAN_STUB_BUILD_CTX"
+}

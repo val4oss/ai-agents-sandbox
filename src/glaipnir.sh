@@ -352,6 +352,69 @@ _add_port() {
 }
 
 ###
+# Print the canonical path given, the path itself if it cannot be resolved
+# ARGUMENTS:
+#   1 - path: path to resolve
+# OUTPUTS:
+#   fd 1: resolved path
+###
+_real_path() {
+    realpath "$1" 2>/dev/null || printf "%s\n" "$1"
+}
+
+###
+# Print the path given with a leading "~", "$HOME" or "${HOME}" replaced by the
+# value of HOME, other occurrences are kept
+# ARGUMENTS:
+#   1 - path: path to expand
+# OUTPUTS:
+#   fd 1: expanded path
+###
+_expand_home() {
+    _tilde="~"
+    _home_var="\$HOME"
+    _home_brace="\${HOME}"
+    case "$1" in
+        "${_tilde}"|"${_home_var}"|"${_home_brace}")
+            printf "%s\n" "${HOME}" ;;
+        "${_tilde}"/*)
+            printf "%s\n" "${HOME}/${1#"${_tilde}"/}" ;;
+        "${_home_var}"/*)
+            printf "%s\n" "${HOME}/${1#"${_home_var}"/}" ;;
+        "${_home_brace}"/*)
+            printf "%s\n" "${HOME}/${1#"${_home_brace}"/}" ;;
+        *)
+            printf "%s\n" "$1" ;;
+    esac
+}
+
+###
+# Resolve a hook path from configuration (expanding ~ and relative paths).
+# ARGUMENTS:
+#   1 - path: raw path from configuration
+# OUTPUTS:
+#   fd 1: resolved path
+###
+_resolve_hook_path() {
+    [ -n "$1" ] || return 0
+    _rhp_val="$(_expand_home "$1")"
+    case "$_rhp_val" in
+        /*) _rhp_res="$_rhp_val" ;;
+        *)
+            _rhp_conf_d="$(dirname "$CONF_P")"
+            if [ -e "${_rhp_conf_d}/${_rhp_val}" ]; then
+                _rhp_res="${_rhp_conf_d}/${_rhp_val}"
+            elif [ -e "$_rhp_val" ]; then
+                _rhp_res="$_rhp_val"
+            else
+                _rhp_res="${_rhp_conf_d}/${_rhp_val}"
+            fi
+            ;;
+    esac
+    _real_path "$_rhp_res"
+}
+
+###
 # parse configuration file if it exists
 # OUTPUTS:
 #   fd 3: Log messages
@@ -409,6 +472,12 @@ _parse_conf() {
                             PORTS)
                                 _add_port "$_item" || _pc_rc="${FAILURE}"
                                 ;;
+                            BUILD_HOOK|BUILD_HOOKS)
+                                BUILD_HOOK_ARG="$(_resolve_hook_path "$_item")"
+                                ;;
+                            RUN_HOOK|RUN_HOOKS)
+                                RUN_HOOK_ARG="$(_resolve_hook_path "$_item")"
+                                ;;
                         esac
                         ;;
                 esac
@@ -451,6 +520,12 @@ _parse_conf() {
                             DNS)                DNS_LIST="$_value $DNS_LIST" ;;
                             PORT|PORTS)
                                 _add_port "$_value" || _pc_rc="${FAILURE}"
+                                ;;
+                            BUILD_HOOK|BUILD_HOOKS)
+                                BUILD_HOOK_ARG="$(_resolve_hook_path "$_value")"
+                                ;;
+                            RUN_HOOK|RUN_HOOKS)
+                                RUN_HOOK_ARG="$(_resolve_hook_path "$_value")"
                                 ;;
                             CMD)                _add_proxy_cmd "$_value" ||\
                                                     _pc_rc="${FAILURE}" ;;
@@ -759,17 +834,6 @@ _podman_volume_opt() {
 }
 
 ###
-# Print the canonical path given, the path itself if it cannot be resolved
-# ARGUMENTS:
-#   1 - path: path to resolve
-# OUTPUTS:
-#   fd 1: resolved path
-###
-_real_path() {
-    realpath "$1" 2>/dev/null || printf "%s\n" "$1"
-}
-
-###
 # Return the OCI architecture matching the running host ("amd64" or "arm64").
 # OUTPUTS:
 #   fd 1: normalized architecture name
@@ -779,32 +843,6 @@ _host_arch() {
         arm64|aarch64) printf 'arm64' ;;
         x86_64|amd64)  printf 'amd64' ;;
         *)             uname -m ;;
-    esac
-}
-
-###
-# Print the path given with a leading "~", "$HOME" or "${HOME}" replaced by the
-# value of HOME, other occurrences are kept
-# ARGUMENTS:
-#   1 - path: path to expand
-# OUTPUTS:
-#   fd 1: expanded path
-###
-_expand_home() {
-    _tilde="~"
-    _home_var="\$HOME"
-    _home_brace="\${HOME}"
-    case "$1" in
-        "${_tilde}"|"${_home_var}"|"${_home_brace}")
-            printf "%s\n" "${HOME}" ;;
-        "${_tilde}"/*)
-            printf "%s\n" "${HOME}/${1#"${_tilde}"/}" ;;
-        "${_home_var}"/*)
-            printf "%s\n" "${HOME}/${1#"${_home_var}"/}" ;;
-        "${_home_brace}"/*)
-            printf "%s\n" "${HOME}/${1#"${_home_brace}"/}" ;;
-        *)
-            printf "%s\n" "$1" ;;
     esac
 }
 

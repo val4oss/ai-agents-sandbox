@@ -117,6 +117,12 @@ PORTS=(
     8080
 )
 
+# Custom build hook (script or directory) executed as root during image build
+BUILD_HOOK=./hooks/build.d/
+
+# Custom run hook (script or directory) executed as aiuser during container startup
+RUN_HOOK=./hooks/run.d/
+
 # Custom DNS servers when microVM is enabled
 DNS="1.1.1.1 8.8.8.8"
 ```
@@ -406,6 +412,13 @@ Hooks can be provided as either a **single script** or a **directory of scripts*
   `--build-hook ./build-hooks.d/`). Glaipnir automatically processes all scripts
   matching the pattern `[0-9][0-9]-*.sh` (such as `10-repo.sh`, `20-pkgs.sh`)
   in numerical order. Any files not matching this format are ignored.
+
+Hooks can be specified via:
+* **Configuration file (`BUILD_HOOK` / `RUN_HOOK`):** Define hooks in your
+  `.glaipnir.conf` or global `glaipnir.conf`. Relative paths are automatically
+  resolved relative to the directory containing the configuration file.
+* **Command-line flags (`--build-hook` / `--run-hook`):** Provide hooks on the
+  command line. CLI flags always override settings in configuration files.
 
 > **Script Validation & Quality:** If `shellcheck` is installed on your host,
 > Glaipnir validates every hook script before execution using
