@@ -83,6 +83,7 @@ RESET_AGENT_CONF=0
 FORCE=0
 DNS_LIST=""
 RO_MOUNTS=""
+FORWARD_PORTS=""
 USE_GCLOUD=0
 NO_GCLOUD=0
 CLI_GCLOUD_PROJECT=""
@@ -307,6 +308,50 @@ _add_ro_mount() {
 }
 
 ###
+# Add one or more host TCP ports to forward into the container.
+# ARGUMENTS:
+#   1 - port: port number (1-65535) or list of ports
+# GLOBALS:
+#   FORWARD_PORTS: updated with the new port(s)
+# RETURNS:
+#   SUCCESS, FAILURE if port is invalid
+###
+_add_port() {
+    _ap_rc="${SUCCESS}"
+    _ports="$(printf '%s' "$1" | tr ',' ' ')"
+    if [ -z "$_ports" ]; then
+        print_error "Port cannot be empty."
+        return "${FAILURE}"
+    fi
+    for _port in $_ports; do
+        case "$_port" in
+            *[!0-9]*)
+                print_error "Invalid port: '$_port' is not a number."
+                _ap_rc="${FAILURE}"
+                ;;
+            *)
+                if [ "$_port" -lt 1 ] || [ "$_port" -gt 65535 ]; then
+                    print_error "Port '$_port' out of range (1-65535)."
+                    _ap_rc="${FAILURE}"
+                else
+                    case " $FORWARD_PORTS " in
+                        *" $_port "*) ;;
+                        *)
+                            if [ -z "$FORWARD_PORTS" ]; then
+                                FORWARD_PORTS="$_port"
+                            else
+                                FORWARD_PORTS="$FORWARD_PORTS $_port"
+                            fi
+                            ;;
+                    esac
+                fi
+                ;;
+        esac
+    done
+    return "${_ap_rc}"
+}
+
+###
 # parse configuration file if it exists
 # OUTPUTS:
 #   fd 3: Log messages
@@ -361,6 +406,9 @@ _parse_conf() {
                             CMDS)
                                 _add_proxy_cmd "$_item" || _pc_rc="${FAILURE}"
                                 ;;
+                            PORTS)
+                                _add_port "$_item" || _pc_rc="${FAILURE}"
+                                ;;
                         esac
                         ;;
                 esac
@@ -401,6 +449,9 @@ _parse_conf() {
                             DATA_DIR|DATA_D)    HOME_DATA_D="$_value" ;;
                             IMG_TAG)            IMG_TAG="$_value" ;;
                             DNS)                DNS_LIST="$_value $DNS_LIST" ;;
+                            PORT|PORTS)
+                                _add_port "$_value" || _pc_rc="${FAILURE}"
+                                ;;
                             CMD)                _add_proxy_cmd "$_value" ||\
                                                     _pc_rc="${FAILURE}" ;;
                         esac
@@ -1440,6 +1491,9 @@ _start_proxy_listener() {
         while true; do
             _rand=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
             PROXY_PORT=$(( 1024 + _rand % 64512 ))
+            case " $FORWARD_PORTS " in
+                *" ${PROXY_PORT} "*) continue ;;
+            esac
             if command -v ss >/dev/null 2>&1; then
                 ss -lntu | grep -qw ":${PROXY_PORT}" || break
             elif command -v lsof >/dev/null 2>&1; then
@@ -1542,6 +1596,10 @@ Options:
                sandbox. Can be set multiple times. Defaults 'dst' to
                /home/aiuser/<basename(src)> when omitted. 'dst' is an absolute
                path, and '|' cannot be used in a path.
+  --port <port>
+               For 'run' action, forward a host TCP port to localhost inside
+               the sandbox (e.g. for a local MCP server). Can be set multiple
+               times.
   --no-vpn-protection
                For 'run' action, disable the microVM protection against VPN
                leaks. This is not recommended.
@@ -1846,6 +1904,13 @@ state with '$_runtime'."
 
     if [ -n "${PROXY_PORT}" ]; then
         _pasta_opts="${_pasta_opts:+${_pasta_opts},}-T,${PROXY_PORT}"
+    fi
+
+    if [ -n "${FORWARD_PORTS}" ]; then
+        print_info "Forwarding host TCP port(s): ${FORWARD_PORTS}"
+        for _port in ${FORWARD_PORTS}; do
+            _pasta_opts="${_pasta_opts:+${_pasta_opts},}-T,${_port}"
+        done
     fi
 
     _network_arg=""
@@ -2415,6 +2480,14 @@ while [ $# -gt 0 ]; do
                 exit 1
             fi
             _add_ro_mount "$2" || exit 1
+            shift 2
+            ;;
+        --port)
+            if [ -z "$2" ]; then
+                print_error "Error: $1 requires an argument."
+                exit 1
+            fi
+            _add_port "$2" || exit 1
             shift 2
             ;;
         --data-dir)

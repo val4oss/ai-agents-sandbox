@@ -23,6 +23,7 @@ coding agents in an isolated sandbox with **Glaipnir**.
   - [Google Cloud Vertex AI Authentication](#google-cloud-vertex-ai-authentication)
   - [AWS Bedrock Authentication](#aws-bedrock-authentication)
   - [Backup and Restore Agent Data](#backup-and-restore-agent-data)
+  - [Connecting to Host Services (Local MCP Servers)](#connecting-to-host-services-local-mcp-servers)
 
 ---
 
@@ -108,6 +109,12 @@ PACKAGES=(
 RO_MOUNTS=(
     /opt/shared-libraries
     ${HOME}/reference-docs:/home/aiuser/reference-docs:ro
+)
+
+# Forward host TCP ports into the sandbox (e.g. for local MCP servers)
+PORTS=(
+    8000
+    8080
 )
 
 # Custom DNS servers when microVM is enabled
@@ -706,3 +713,56 @@ glaipnir restore-data --force
 glaipnir save-data --data-dir /path/to/backup
 glaipnir restore-data --data-dir /path/to/backup --force
 ```
+
+### Connecting to Host Services (Local MCP Servers)
+
+If you run local services on your host machine—such as a Model Context Protocol
+(MCP) server, local documentation server, or development API—you can forward
+those host TCP ports into the sandbox.
+
+Inside the container or microVM, connections to `127.0.0.1:<port>` are
+transparently forwarded to `127.0.0.1:<port>` on your host machine via user-mode
+port mapping (`pasta -T`), while preserving VPN leak protection for external
+traffic.
+
+#### Using CLI arguments
+
+Pass `--port <port>` when starting the sandbox (can be repeated):
+
+```bash
+# Forward a single host port (e.g., local MCP server on 8000)
+glaipnir run claude --port 8000
+
+# Forward multiple host ports
+glaipnir run claude --port 8000 --port 8080
+```
+
+#### Persisting in configuration
+
+Add `PORT` or `PORTS` to your `.glaipnir.conf` or global configuration file:
+
+```conf
+# Single port
+PORT=8000
+
+# Multiple ports (space-separated or block syntax)
+PORTS="8000 8080"
+
+# Or using block syntax:
+PORTS=(
+    8000
+    8080
+)
+```
+
+#### Security Considerations for Local MCP Servers
+
+Exposing host ports connects the sandbox to services running with your host
+user's privileges:
+
+* **Resource Scoping:** Ensure the MCP server only exposes resources and tools
+  strictly needed by the agent. If an MCP server exposes arbitrary file read/write
+  or shell execution on the host, the sandboxed agent can use it to access host
+  files outside `/home/aiuser/workspace`.
+* **Loopback Only:** Services should bind to `127.0.0.1` on the host to avoid
+  unintended exposure to the local network.

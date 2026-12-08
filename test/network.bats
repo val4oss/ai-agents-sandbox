@@ -283,3 +283,120 @@ default via 192.0.2.2 dev eth2 metric 200"
     assert_run_opt --dns 1.0.0.1
     [ "$(_dns_count)" -eq 2 ]
 }
+
+# ===================
+# Forwarded TCP ports
+# -------------------
+
+@test "run with --port forwards port to pasta" {
+    glaipnir_run_no_microvm claude --port 8080
+    assert_success
+    assert_output --partial "Forwarding host TCP port(s): 8080"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,8080"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,8080"
+    fi
+}
+
+@test "run with multiple --port options forwards all ports to pasta" {
+    glaipnir_run_no_microvm claude --port 8000 --port 8080
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,8000,-T,8080"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,8000,-T,8080"
+    fi
+}
+
+@test "run with comma or space separated ports forwards all ports" {
+    glaipnir_run_no_microvm claude --port "8000, 8080"
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,8000,-T,8080"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,8000,-T,8080"
+    fi
+}
+
+@test "run with duplicate ports deduplicates them" {
+    glaipnir_run_no_microvm claude --port 8080 --port 8080
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,8080"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,8080"
+    fi
+}
+
+@test "run with PORT in configuration forwards port" {
+    _write_conf "PORT=3000"
+    glaipnir_run_no_microvm claude
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,3000"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,3000"
+    fi
+}
+
+@test "run with PORTS in configuration forwards all ports" {
+    _write_conf "PORTS=3000 3001"
+    glaipnir_run_no_microvm claude
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,3000,-T,3001"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,3000,-T,3001"
+    fi
+}
+
+@test "run with PORTS block in configuration forwards all ports" {
+    _write_conf "PORTS=(" "  3000" "  3001" ")"
+    glaipnir_run_no_microvm claude
+    assert_success
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,3000,-T,3001"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,3000,-T,3001"
+    fi
+}
+
+@test "run with --port and proxy command forwards both to pasta" {
+    stub_fake_socat
+    glaipnir_run_no_microvm claude --cmd "git status" --port 8080
+    assert_success
+    _port="$(printf '%s\n' "$output" |
+        sed -n 's/.*listener on 127\.0\.0\.1:\([0-9]*\)\.\.\..*/\1/p')"
+    [ -n "$_port" ]
+    if [ "$(uname -s)" = "Darwin" ]; then
+        assert_run_opt --network "pasta:-T,$_port,-T,8080"
+    else
+        assert_run_opt --network "pasta:--outbound-if4,eth0,-T,$_port,-T,8080"
+    fi
+}
+
+@test "run with invalid port errors and exits" {
+    run "$BIN_TEST" run --workspace "$WS" claude --port abc
+    assert_failure 1
+    assert_output --partial "Invalid port: 'abc' is not a number."
+}
+
+@test "run with out of range port errors and exits" {
+    run "$BIN_TEST" run --workspace "$WS" claude --port 70000
+    assert_failure 1
+    assert_output --partial "Port '70000' out of range (1-65535)."
+}
+
+@test "run with empty port argument errors and exits" {
+    run "$BIN_TEST" run --workspace "$WS" claude --port ""
+    assert_failure 1
+    assert_output --partial "Error: --port requires an argument."
+}
+
+@test "run with empty PORT in configuration errors and exits" {
+    _write_conf "PORT="
+    run "$BIN_TEST" run --workspace "$WS" claude
+    assert_failure 1
+    assert_output --partial "Port cannot be empty."
+}
