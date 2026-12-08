@@ -1080,6 +1080,33 @@ _resolve_aws_region() {
 }
 
 ###
+# Warn if cloud env vars cannot be applied to an existing container.
+# GLOBALS:
+#   USE_GCLOUD, GCLOUD_*, USE_AWS, AWS_*
+# OUTPUTS:
+#   fd 3: Warning message
+# RETURNS:
+#   None
+###
+_warn_cloud_env_on_reuse() {
+    if { [ "${USE_GCLOUD:-0}" = "1" ] ||
+         [ -n "$GOOGLE_CLOUD_PROJECT$VERTEX_LOCATION" ]; }; then
+        print_warning \
+            "Vertex env vars are applied only when creating a new container."
+        print_warning \
+            "     -> Use 'clean ${AGENT}' then 'run ${AGENT}' to apply updates."
+    fi
+
+    if { [ "${USE_AWS:-0}" = "1" ] ||
+         [ -n "$AWS_PROFILE$AWS_REGION" ]; }; then
+        print_warning "AWS Bedrock env vars are applied only when creating a \
+new container."
+        print_warning \
+            "     -> Use 'clean ${AGENT}' then 'run ${AGENT}' to apply updates."
+    fi
+}
+
+###
 # Remove the agents mount dir. The next bind fills it again from the host.
 # RETURNS:
 #   SUCCESS, FAILURE when glaipnir cannot remove the directory
@@ -1705,22 +1732,6 @@ run() {
         fi
     fi
 
-    if { [ "${USE_GCLOUD:-0}" = "1" ] ||
-         [ -n "$GOOGLE_CLOUD_PROJECT$VERTEX_LOCATION" ]; } &&
-       _podman_ctn_exists "$CTN_NAME"; then
-        print_warning "Vertex env vars are applied only when creating a new container."
-        print_warning "     -> Use 'clean ${AGENT}' then 'run ${AGENT}' to apply updates."
-    fi
-
-    if { [ "${USE_AWS:-0}" = "1" ] ||
-         [ -n "$AWS_PROFILE$AWS_REGION" ]; } &&
-       _podman_ctn_exists "$CTN_NAME"; then
-        print_warning "AWS Bedrock env vars are applied only when creating a \
-new container."
-        print_warning \
-            "     -> Use 'clean ${AGENT}' then 'run ${AGENT}' to apply updates."
-    fi
-
     if ! _check_tools_needed; then
         print_error "Required tools for the selected isolation are missing."
         print_error "Please install them and try again."
@@ -1761,6 +1772,7 @@ new container."
 state with '$_runtime'."
                     print_info "Creating a new one with suffix $CTN_NAME."
                 elif [ "$_ctn_state" = "running" ]; then
+                    _warn_cloud_env_on_reuse
                     print_info "Attaching to running container..."
                     if ! ${_podman_cmd} exec -it "$CTN_NAME" bash; then
                         _r_rc="$FAILURE"
@@ -1778,6 +1790,7 @@ state with '$_runtime'."
                 fi
             };;
             initialized|created|configured|exited) {
+                _warn_cloud_env_on_reuse
                 print_info "Starting container from '${_ctn_state}'..."
                 if ! ${_podman_cmd} start -ai "$CTN_NAME"; then
                     _r_rc="$FAILURE"

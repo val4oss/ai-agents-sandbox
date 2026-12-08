@@ -315,3 +315,15 @@ EOF
     assert_output \
         --partial "Use 'clean claude' then 'run claude' to apply updates."
 }
+
+@test "run does not warn about AWS Bedrock when creating suffixed microVM" {
+    _seed_aws
+    stub_container "ai-agents-sandbox-claude" running krun
+    _run_aws --aws
+    assert_success
+    assert_output \
+        --partial "Creating a new one with suffix ai-agents-sandbox-claude-1"
+    refute_output \
+        --partial "AWS Bedrock env vars are applied only when creating"
+    _assert_bedrock_env default us-east-1
+}

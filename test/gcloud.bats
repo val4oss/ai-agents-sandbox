@@ -423,3 +423,15 @@ _refute_vertex() {
     assert_success
     assert_output --partial "Vertex env vars are applied only when creating"
 }
+
+@test "run does not warn about Vertex when creating suffixed microVM" {
+    _adc
+    export GCLOUD_REGION=global
+    stub_container ai-agents-sandbox-claude running krun
+    _run_gcloud --gcloud-project cli-project
+    assert_success
+    assert_output \
+        --partial "Creating a new one with suffix ai-agents-sandbox-claude-1"
+    refute_output --partial "Vertex env vars are applied only when creating"
+    _assert_vertex_env cli-project global
+}
